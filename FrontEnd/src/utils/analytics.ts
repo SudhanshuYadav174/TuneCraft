@@ -3,8 +3,8 @@
 
 declare global {
   interface Window {
-    gtag: (...args: any[]) => void;
-    dataLayer: any[];
+    gtag: (...args: unknown[]) => void;
+    dataLayer: unknown[];
   }
 }
 
@@ -32,7 +32,7 @@ export const trackPageView = (url: string) => {
 // Track custom events
 export const trackEvent = (
   eventName: string,
-  eventParams?: Record<string, any>
+  eventParams?: Record<string, unknown>
 ) => {
   if (isGALoaded()) {
     window.gtag('event', eventName, eventParams);

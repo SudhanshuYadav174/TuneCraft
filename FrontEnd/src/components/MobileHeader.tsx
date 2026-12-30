@@ -2,7 +2,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Menu, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetTrigger, SheetTitle } from "@/components/ui/sheet";
 import { Sidebar } from "./Sidebar";
 import { SparklesText } from "@/components/ui/sparkles-text";
 import { useState } from "react";
@@ -15,6 +15,7 @@ interface MobileHeaderProps {
 }
 
 export function MobileHeader({ className, searchQuery = "", onSearchChange, onMenuItemClick }: MobileHeaderProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
 
   const handleSearchToggle = () => {
@@ -30,14 +31,19 @@ export function MobileHeader({ className, searchQuery = "", onSearchChange, onMe
         className="lg:hidden fixed top-0 left-0 right-0 z-50 flex items-center justify-between p-4 bg-music-sidebar/95 backdrop-blur-xl border-b border-border/20"
       >
         <div className="flex items-center gap-3">
-          <Sheet>
+          <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
             <SheetTrigger asChild>
-              <Button variant="ghost" size="sm" className="text-foreground">
+              <Button aria-label="Open menu" variant="ghost" size="sm" className="text-foreground">
                 <Menu className="w-5 h-5" />
               </Button>
             </SheetTrigger>
             <SheetContent side="left" className="w-64 p-0 bg-music-sidebar">
-              <Sidebar className="relative h-full" onMenuItemClick={onMenuItemClick} />
+              <SheetTitle className="sr-only">TuneCraft menu</SheetTitle>
+              <Sidebar className="relative h-full" onMenuItemClick={(item) => {
+                onMenuItemClick?.(item);
+                setMenuOpen(false);
+                setIsSearchOpen(false);
+              }} />
             </SheetContent>
           </Sheet>
           
@@ -60,6 +66,7 @@ export function MobileHeader({ className, searchQuery = "", onSearchChange, onMe
             variant="ghost" 
             size="sm" 
             className="text-muted-foreground hover:text-foreground transition-colors"
+            aria-label={isSearchOpen ? "Close search" : "Open search"}
             onClick={handleSearchToggle}
           >
             <Search className="w-4 h-4" />
@@ -92,6 +99,7 @@ export function MobileHeader({ className, searchQuery = "", onSearchChange, onMe
                 variant="ghost" 
                 size="sm" 
                 className="text-muted-foreground hover:text-foreground"
+                aria-label="Close search panel"
                 onClick={handleSearchToggle}
               >
                 <X className="w-4 h-4" />

@@ -1,7 +1,7 @@
 import { motion } from "framer-motion";
 import { 
   Home, 
-  Compass, 
+  Heart,
   Music, 
   Disc3, 
   Radio,
@@ -16,6 +16,7 @@ const menuItems = [
   { icon: Music, label: "Genres" },
   { icon: Disc3, label: "Albums" },
   { icon: Radio, label: "Radio" },
+  { icon: Heart, label: "Favorites" },
 ];
 
 interface SidebarProps {
@@ -72,7 +73,7 @@ export function Sidebar({ className, onMenuItemClick }: SidebarProps) {
         transition={{ delay: 0.3 }}
         className="flex gap-6 mb-8 border-b border-border/20 pb-4"
       >
-        <button className="text-music-accent font-semibold text-sm">MUSIC</button>
+        <button onClick={() => handleMenuClick("Explore")} className="text-music-accent font-semibold text-sm">MUSIC</button>
       </motion.div>
 
       {/* Menu Section */}

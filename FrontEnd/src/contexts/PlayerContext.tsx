@@ -1,12 +1,16 @@
 import React, { createContext, useContext, useReducer, useRef, useEffect } from 'react';
 import { useBackgroundAudio } from '@/hooks/useBackgroundAudio';
 
-// Global YouTube player reference
-declare global {
-  interface Window {
-    currentYouTubePlayer: any;
-  }
+export interface VideoPlayer {
+  seekTo(seconds: number, allowSeekAhead: boolean): void;
+  playVideo(): void;
+  pauseVideo(): void;
+  setVolume(volume: number): void;
+  getCurrentTime(): number;
+  getDuration(): number;
+  destroy(): void;
 }
+
 import { Track } from '../services/api';
 
 export interface PlayerState {
@@ -23,7 +27,7 @@ export interface PlayerState {
   isRepeat: boolean;
   isVideo: boolean;
   videoUrl: string | null;
-  youtubePlayer: any | null;
+  youtubePlayer: VideoPlayer | null;
 }
 
 export type PlayerAction =
@@ -46,7 +50,7 @@ export type PlayerAction =
   | { type: 'CLEAR_QUEUE' }
   | { type: 'SET_SEARCH_RESULTS'; payload: Track[] }
   | { type: 'SET_VIDEO_MODE'; payload: { isVideo: boolean; videoUrl?: string } }
-  | { type: 'SET_YOUTUBE_PLAYER'; payload: any }
+  | { type: 'SET_YOUTUBE_PLAYER'; payload: VideoPlayer | null }
   | { type: 'UPDATE_TIME'; payload: { currentTime: number; duration: number } };
 
 const initialState: PlayerState = {
@@ -69,6 +73,7 @@ const initialState: PlayerState = {
 function playerReducer(state: PlayerState, action: PlayerAction): PlayerState {
   switch (action.type) {
     case 'SET_CURRENT_TRACK':
+      if (state.currentTrack?.id === action.payload.id) return state;
       return {
         ...state,
         currentTrack: action.payload,
@@ -92,7 +97,8 @@ function playerReducer(state: PlayerState, action: PlayerAction): PlayerState {
       return { ...state, queue: action.payload };
     case 'ADD_TO_QUEUE':
       return { ...state, queue: [...state.queue, action.payload] };
-    case 'NEXT_TRACK':
+    case 'NEXT_TRACK': {
+      if (state.queue.length < 2) return state;
       let nextIndex: number;
       if (state.isShuffle) {
         // For shuffle, pick a random track that's not the current one
@@ -117,7 +123,9 @@ function playerReducer(state: PlayerState, action: PlayerAction): PlayerState {
         videoUrl: null,
         youtubePlayer: null,
       };
-    case 'PREVIOUS_TRACK':
+    }
+    case 'PREVIOUS_TRACK': {
+      if (state.queue.length < 2) return state;
       const prevIndex = state.currentIndex - 1 < 0
         ? state.queue.length - 1
         : state.currentIndex - 1;
@@ -131,7 +139,11 @@ function playerReducer(state: PlayerState, action: PlayerAction): PlayerState {
         videoUrl: null,
         youtubePlayer: null,
       };
+    }
     case 'SET_CURRENT_INDEX':
+      if (state.currentTrack?.id === state.queue[action.payload]?.id) {
+        return { ...state, currentIndex: action.payload };
+      }
       return {
         ...state,
         currentIndex: action.payload,
@@ -153,6 +165,7 @@ function playerReducer(state: PlayerState, action: PlayerAction): PlayerState {
     case 'CLEAR_QUEUE':
       return {
         ...state,
+        isVideo: false, videoUrl: null, youtubePlayer: null, error: null, isLoading: false,
         queue: [],
         currentIndex: -1,
         currentTrack: null,
@@ -183,6 +196,8 @@ function playerReducer(state: PlayerState, action: PlayerAction): PlayerState {
 }
 
 interface PlayerContextType {
+  favorites: Track[];
+  toggleFavorite: (track: Track) => void;
   state: PlayerState;
   dispatch: React.Dispatch<PlayerAction>;
   audioRef: React.RefObject<HTMLAudioElement>;
@@ -214,10 +229,10 @@ export const PlayerProvider: React.FC<PlayerProviderProps> = ({ children }) => {
   const audioRef = useRef<HTMLAudioElement>(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const isSeekingRef = useRef<boolean>(false);
-  const seekTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
 
   // Simplified seeking function
-  const performSeek = (time: number) => {
+  const performSeek = React.useCallback((time: number) => {
     const audio = audioRef.current;
     if (!audio) return;
 
@@ -250,7 +265,7 @@ export const PlayerProvider: React.FC<PlayerProviderProps> = ({ children }) => {
         isSeekingRef.current = false;
       }
     }
-  };
+  }, [state.isVideo, state.youtubePlayer]);
 
   // Background audio support
   const backgroundAudio = useBackgroundAudio({
@@ -270,98 +285,60 @@ export const PlayerProvider: React.FC<PlayerProviderProps> = ({ children }) => {
     }
   });
 
-  // Enhanced Media Session API for mobile background controls
+  // Keep transport actions separate from position updates so the notification
+  // controls aren't removed and re-registered on each tick.
   useEffect(() => {
-    if ('mediaSession' in navigator && state.currentTrack) {
-      const { mediaSession } = navigator;
-      
-      console.log('Media Session API configured for background playback');
-      
-      // Enhanced metadata for mobile notification panel
-      mediaSession.metadata = new MediaMetadata({
-        title: state.currentTrack.title || 'Unknown Title',
-        artist: state.currentTrack.artist || 'Unknown Artist',
-        album: 'TuneCraft',
-        artwork: [
-          {
-            src: state.currentTrack.thumbnail || '/tunecraft-logo.png',
-            sizes: '512x512',
-            type: 'image/png'
-          },
-          {
-            src: state.currentTrack.thumbnail || '/tunecraft-logo.png',
-            sizes: '256x256', 
-            type: 'image/png'
-          },
-          {
-            src: state.currentTrack.thumbnail || '/tunecraft-logo.png',
-            sizes: '128x128',
-            type: 'image/png'
-          }
-        ]
+    if (!('mediaSession' in navigator) || !state.currentTrack) return;
+    const session = navigator.mediaSession;
+    const track = state.currentTrack;
+    if ('MediaMetadata' in window) {
+      session.metadata = new MediaMetadata({
+        title: track.title, artist: track.artist, album: 'TuneCraft',
+        artwork: [{ src: track.thumbnail || '/tunecraft-logo.png' }],
       });
-
-      // Enhanced action handlers for mobile
-      mediaSession.setActionHandler('play', () => {
-        console.log('Media Session: Play action triggered');
-        dispatch({ type: 'PLAY' });
-      });
-
-      mediaSession.setActionHandler('pause', () => {
-        console.log('Media Session: Pause action triggered');
-        dispatch({ type: 'PAUSE' });
-      });
-
-      mediaSession.setActionHandler('previoustrack', () => {
-        console.log('Media Session: Previous track action triggered');
-        if (state.queue.length > 0) {
-          dispatch({ type: 'PREVIOUS_TRACK' });
-        }
-      });
-
-      mediaSession.setActionHandler('nexttrack', () => {
-        console.log('Media Session: Next track action triggered');
-        if (state.queue.length > 0) {
-          dispatch({ type: 'NEXT_TRACK' });
-        }
-      });
-
-      mediaSession.setActionHandler('nexttrack', () => {
-        if (state.queue.length > 0) {
-          dispatch({ type: 'NEXT_TRACK' });
-        }
-      });
-
-      mediaSession.setActionHandler('seekto', (details) => {
-        if (details.seekTime !== undefined) {
-          performSeek(details.seekTime);
-        }
-      });
-
-      // Update playback state
-      mediaSession.playbackState = state.isPlaying ? 'playing' : 'paused';
-
-      // Update position state with validation
-      if ('setPositionState' in mediaSession && state.duration > 0) {
-        const validPosition = Math.min(Math.max(state.currentTime, 0), state.duration);
-        try {
-          mediaSession.setPositionState({
-            duration: state.duration,
-            playbackRate: 1,
-            position: validPosition
-          });
-        } catch (error) {
-          console.warn('Failed to set MediaSession position state:', error);
-        }
-      }
     }
-  }, [state.currentTrack, state.isPlaying, state.currentTime, state.duration, state.queue.length]);
+    const actions: Partial<Record<MediaSessionAction, MediaSessionActionHandler>> = {
+      play: () => dispatch({ type: 'PLAY' }),
+      pause: () => dispatch({ type: 'PAUSE' }),
+      stop: () => dispatch({ type: 'CLEAR_QUEUE' }),
+      previoustrack: () => dispatch({ type: 'PREVIOUS_TRACK' }),
+      nexttrack: () => dispatch({ type: 'NEXT_TRACK' }),
+      seekto: ({ seekTime }) => { if (seekTime !== undefined) performSeek(seekTime); },
+    };
+    const supported: MediaSessionAction[] = [];
+    for (const action of Object.keys(actions) as MediaSessionAction[]) {
+      try {
+        session.setActionHandler(action, actions[action]);
+        supported.push(action);
+      } catch { /* Some browsers support only play and pause. */ }
+    }
+    return () => {
+      supported.forEach(action => session.setActionHandler(action, null));
+      session.metadata = null;
+      session.playbackState = 'none';
+    };
+  }, [state.currentTrack, performSeek]);
+
+  useEffect(() => {
+    if (!('mediaSession' in navigator) || !state.currentTrack) return;
+    const session = navigator.mediaSession;
+    session.playbackState = state.isPlaying ? 'playing' : 'paused';
+    if (!session.setPositionState) return;
+    if (!Number.isFinite(state.duration) || state.duration <= 0) {
+      session.setPositionState();
+      return;
+    }
+    session.setPositionState({
+      duration: state.duration, playbackRate: 1,
+      position: Math.min(Math.max(state.currentTime || 0, 0), state.duration),
+    });
+  }, [state.isPlaying, state.currentTime, state.duration, state.currentTrack, performSeek]);
 
   // Handle visibility changes to prevent audio stopping
   useEffect(() => {
     const handleVisibilityChange = () => {
       const audio = audioRef.current;
-      if (!audio || !state.isPlaying) return;
+      if (!audio?.src || !state.isPlaying) return;
 
       // On mobile browsers, explicitly resume playback when page becomes visible again
       if (!document.hidden && audio.paused && state.isPlaying) {
@@ -472,138 +449,12 @@ export const PlayerProvider: React.FC<PlayerProviderProps> = ({ children }) => {
     };
   }, [state.isPlaying]);
 
-  // Enhanced Media Session API for better background playback control
-  useEffect(() => {
-    if ('mediaSession' in navigator && state.currentTrack?.id) {
-      // Set metadata for lock screen and notification controls
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: state.currentTrack?.title || 'Unknown Title',
-        artist: state.currentTrack?.artist || 'Unknown Artist',
-        album: 'TuneCraft',
-        artwork: [
-          {
-            src: state.currentTrack?.thumbnail || '/tunecraft-logo.png',
-            sizes: '512x512',
-            type: 'image/png'
-          },
-          {
-            src: state.currentTrack?.thumbnail || '/tunecraft-logo.png',
-            sizes: '256x256',
-            type: 'image/png'
-          }
-        ]
-      });
-
-      // Set playback state for system integration
-      navigator.mediaSession.playbackState = state.isPlaying ? 'playing' : 'paused';
-
-      // Set position state for better control integration
-      if ('setPositionState' in navigator.mediaSession) {
-        try {
-          navigator.mediaSession.setPositionState({
-            duration: state.duration || 0,
-            playbackRate: 1,
-            position: state.currentTime || 0
-          });
-        } catch (error) {
-          console.warn('Position state not supported:', error);
-        }
-      }
-
-      // Set up action handlers for lock screen controls
-      try {
-        navigator.mediaSession.setActionHandler('play', () => {
-          console.log('Media Session: Play action');
-          dispatch({ type: 'PLAY' });
-        });
-        
-        navigator.mediaSession.setActionHandler('pause', () => {
-          console.log('Media Session: Pause action');  
-          dispatch({ type: 'PAUSE' });
-        });
-        
-        // Always enable next/previous even with single track
-        navigator.mediaSession.setActionHandler('previoustrack', () => {
-          console.log('Media Session: Previous track');
-          dispatch({ type: 'PREVIOUS_TRACK' });
-        });
-        
-        navigator.mediaSession.setActionHandler('nexttrack', () => {
-          console.log('Media Session: Next track');
-          dispatch({ type: 'NEXT_TRACK' });
-        });
-
-        navigator.mediaSession.setActionHandler('stop', () => {
-          console.log('Media Session: Stop action');
-          dispatch({ type: 'PAUSE' });
-        });
-
-        // Optional seek handlers
-        navigator.mediaSession.setActionHandler('seekbackward', (details) => {
-          console.log('Media Session: Seek backward');
-          const audio = audioRef.current;
-          if (audio) {
-            audio.currentTime = Math.max(0, audio.currentTime - (details.seekOffset || 10));
-          }
-        });
-        
-        navigator.mediaSession.setActionHandler('seekforward', (details) => {
-          console.log('Media Session: Seek forward');
-          const audio = audioRef.current;
-          if (audio) {
-            audio.currentTime = Math.min(audio.duration, audio.currentTime + (details.seekOffset || 10));
-          }
-        });
-
-        console.log('Media Session API configured for background playback');
-      } catch (error) {
-        console.warn('Media Session setup failed:', error);
-      }
-    }
-
-    return () => {
-      // Clean up media session
-      if ('mediaSession' in navigator) {
-        navigator.mediaSession.metadata = null;
-        navigator.mediaSession.playbackState = 'none';
-        
-        // Clear action handlers
-        try {
-          ['play', 'pause', 'previoustrack', 'nexttrack', 'stop', 'seekbackward', 'seekforward'].forEach(action => {
-            navigator.mediaSession.setActionHandler(action as MediaSessionAction, null);
-          });
-        } catch (error) {
-          // Ignore cleanup errors
-        }
-      }
-    };
-  }, [state.currentTrack, state.isPlaying, state.currentTime, state.duration, dispatch, state.queue.length]);
-
-  // Regularly update position state for Media Session API
-  useEffect(() => {
-    if ('mediaSession' in navigator && 'setPositionState' in navigator.mediaSession && state.isPlaying) {
-      const interval = setInterval(() => {
-        try {
-          navigator.mediaSession.setPositionState({
-            duration: state.duration || 0,
-            playbackRate: 1,
-            position: state.currentTime || 0
-          });
-        } catch (error) {
-          // Ignore position update errors
-        }
-      }, 1000); // Update every second
-
-      return () => clearInterval(interval);
-    }
-  }, [state.isPlaying, state.currentTime, state.duration]);
-
-  // Update audio element when state changes
   useEffect(() => {
     if (audioRef.current) {
       audioRef.current.volume = state.volume / 100;
     }
-  }, [state.volume]);
+    state.youtubePlayer?.setVolume(state.volume);
+  }, [state.volume, state.youtubePlayer]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -617,7 +468,7 @@ export const PlayerProvider: React.FC<PlayerProviderProps> = ({ children }) => {
       }
       
       const currentTime = audio.currentTime;
-      if (!isNaN(currentTime) && currentTime !== state.currentTime) {
+      if (Number.isFinite(currentTime)) {
         dispatch({ type: 'SET_CURRENT_TIME', payload: currentTime });
       }
     };
@@ -688,211 +539,73 @@ export const PlayerProvider: React.FC<PlayerProviderProps> = ({ children }) => {
       audio.removeEventListener('error', handleError);
       audio.removeEventListener('ended', handleEnded);
     };
-  }, [state.isRepeat, state.currentIndex, state.queue.length, state.isShuffle]);
+  }, [state.isRepeat, state.currentIndex, state.queue.length, state.isShuffle, state.isVideo]);
 
   // Handle play/pause state changes with background audio support
   useEffect(() => {
-    if (state.isVideo && state.youtubePlayer) {
-      // Handle YouTube video play/pause
-      if (state.isPlaying) {
-        state.youtubePlayer.playVideo();
-      } else {
-        state.youtubePlayer.pauseVideo();
-      }
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (state.currentTrack?.source === 'youtube') {
+      audio.pause();
+      if (state.isPlaying) state.youtubePlayer?.playVideo();
+      else state.youtubePlayer?.pauseVideo();
+    } else if (state.isPlaying && audio.src && !state.isLoading) {
+      audio.play().catch((error) => {
+        if (error.name === "AbortError") return;
+        dispatch({ type: 'PAUSE' });
+        dispatch({ type: 'SET_ERROR', payload: 'Playback failed. Try again.' });
+      });
     } else {
-      // Handle audio play/pause with enhanced background support
-      const audio = audioRef.current;
-      if (!audio) return;
-
-      if (state.isPlaying) {
-        const playPromise = audio.play();
-        if (playPromise !== undefined) {
-          playPromise
-            .then(() => {
-              console.log('Audio started playing successfully');
-              // Ensure audio continues even when page is not visible
-              audio.addEventListener('pause', (e) => {
-                // If audio was paused but state says it should be playing, restart it
-                if (state.isPlaying && !document.hidden) {
-                  console.log('Audio was paused unexpectedly, restarting...');
-                  setTimeout(() => {
-                    if (state.isPlaying && audio.paused && audio.readyState >= 2) {
-                      audio.play().catch(console.error);
-                    }
-                  }, 100);
-                }
-              });
-            })
-            .catch((error) => {
-              // Handle different types of play failures gracefully
-              if (error.name === 'AbortError') {
-                console.warn('Play was interrupted (media removed):', error.message);
-                // Don't dispatch error for aborted play requests - this is normal during song changes
-                return;
-              } else if (error.name === 'NotAllowedError') {
-                console.warn('Play blocked by browser policy:', error.message);
-                dispatch({ type: 'SET_ERROR', payload: 'Playback blocked - click to enable' });
-                dispatch({ type: 'PAUSE' });
-              } else if (error.name === 'NotSupportedError') {
-                console.warn('Media format not supported:', error.message);
-                dispatch({ type: 'SET_ERROR', payload: 'Audio format not supported' });
-                dispatch({ type: 'PAUSE' });
-              } else {
-                console.error('Play failed:', error);
-                // Only show user-facing error for unexpected failures
-                if (!error.message.includes('removed from the document')) {
-                  dispatch({ type: 'SET_ERROR', payload: 'Playback failed' });
-                  dispatch({ type: 'PAUSE' });
-                }
-              }
-            });
-        }
-      } else {
-        // Only pause if audio element is still valid and attached
-        try {
-          if (audio.paused === false) {
-            audio.pause();
-          }
-        } catch (error) {
-          console.warn('Pause failed (media may be removed):', error);
-        }
-      }
+      audio.pause();
     }
-  }, [state.isPlaying, state.youtubePlayer, state.isVideo]);
+  }, [state.isPlaying, state.youtubePlayer, state.currentTrack, state.isLoading]);
 
-  // Load new track when currentTrack changes
   useEffect(() => {
     const audio = audioRef.current;
-    if (!audio || !state.currentTrack) return;
+    const track = state.currentTrack;
+    if (!audio || !track) return;
+    dispatch({ type: 'SET_ERROR', payload: null });
+    if (track.source === 'youtube') {
+      dispatch({ type: 'SET_VIDEO_MODE', payload: {
+        isVideo: true, videoUrl: `https://www.youtube-nocookie.com/embed/${track.id}`
+      } });
+      return;
+    }
 
-    // Don't reload track if we're just seeking
-    if (isSeekingRef.current) return;
-
-    console.log('Loading new track:', state.currentTrack.title);
-    const wasPlaying = state.isPlaying;
-
-    const loadTrack = async () => {
-      try {
-        dispatch({ type: 'SET_LOADING', payload: true });
-        dispatch({ type: 'SET_ERROR', payload: null });
-
-        // Clean up any existing video state first
-        dispatch({ type: 'SET_VIDEO_MODE', payload: { isVideo: false, videoUrl: null } });
-        
-        // Stop and cleanup previous YouTube player with enhanced error handling
-        if (state.youtubePlayer) {
-          try {
-            console.log('Cleaning up previous YouTube player');
-            // Check if methods exist before calling them to prevent errors
-            if (typeof state.youtubePlayer.stopVideo === 'function') {
-              state.youtubePlayer.stopVideo();
-            }
-            if (typeof state.youtubePlayer.destroy === 'function') {
-              state.youtubePlayer.destroy();
-            }
-          } catch (error) {
-            console.log('Error cleaning up YouTube player (safe to ignore):', error);
-          } finally {
-            dispatch({ type: 'SET_YOUTUBE_PLAYER', payload: null });
-          }
-        }
-
-        // Clear global YouTube player reference with enhanced error handling
-        if (window.currentYouTubePlayer) {
-          try {
-            // Check if player is still valid before calling methods
-            if (typeof window.currentYouTubePlayer.stopVideo === 'function') {
-              window.currentYouTubePlayer.stopVideo();
-            }
-            if (typeof window.currentYouTubePlayer.destroy === 'function') {
-              window.currentYouTubePlayer.destroy();
-            }
-          } catch (error) {
-            console.log('Error cleaning up global YouTube player (safe to ignore):', error);
-          } finally {
-            window.currentYouTubePlayer = null;
-          }
-        }
-
-        // Reset player state
-        dispatch({ type: 'SET_CURRENT_TIME', payload: 0 });
-        dispatch({ type: 'SET_DURATION', payload: 0 });
-
-        // For YouTube tracks, use direct embed for faster loading
-        if (state.currentTrack.source === 'youtube') {
-          console.log('Loading YouTube track:', state.currentTrack.id, state.currentTrack.title);
-          
-          // Use direct YouTube embed URL - much faster than server-side processing
-          const embedUrl = `https://www.youtube-nocookie.com/embed/${state.currentTrack.id}`;
-          
-          console.log('Using direct YouTube embed:', embedUrl);
-          
-          // Always use video mode for YouTube (YouTube API player)
-          dispatch({ type: 'SET_VIDEO_MODE', payload: { isVideo: true, videoUrl: embedUrl } });
-          dispatch({ type: 'SET_LOADING', payload: false });
-          dispatch({ type: 'SET_ERROR', payload: null }); // Clear any previous errors
-        } else if (state.currentTrack.source === 'soundcloud') {
-          // For SoundCloud, fetch stream URL from backend
-          try {
-            const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000/api';
-            const response = await fetch(`${API_BASE_URL}/tracks/${state.currentTrack.id}/stream?source=soundcloud`);
-            
-            if (!response.ok) {
-              throw new Error('Failed to get stream URL');
-            }
-            
-            const { streamUrl, duration } = await response.json();
-            
-            dispatch({ type: 'SET_VIDEO_MODE', payload: { isVideo: false, videoUrl: null } });
-            
-            // Pause current audio before loading new source
-            if (!audio.paused) {
-              audio.pause();
-            }
-            
-            audio.src = streamUrl;
-            audio.load();
-            
-            if (duration && duration > 0) {
-              dispatch({ type: 'SET_DURATION', payload: duration });
-            }
-            
-            // Auto-play if we were playing before the track change
-            if (wasPlaying) {
-              const handleCanPlay = () => {
-                audio.removeEventListener('canplay', handleCanPlay);
-                dispatch({ type: 'PLAY' });
-              };
-              audio.addEventListener('canplay', handleCanPlay);
-            }
-            
-            dispatch({ type: 'SET_ERROR', payload: null }); // Clear any previous errors
-          } catch (error) {
-            console.error('Failed to load SoundCloud track:', error);
-            dispatch({ type: 'SET_ERROR', payload: 'Failed to load track' });
-          }
-        } else {
-          // Unknown source
-          console.error('Unknown track source:', state.currentTrack.source);
-          dispatch({ type: 'SET_ERROR', payload: 'Unsupported audio source' });
-        }
-
-      } catch (error) {
-        console.error('Failed to load track:', error);
+    const controller = new AbortController();
+    dispatch({ type: 'SET_LOADING', payload: true });
+    const base = import.meta.env.VITE_API_URL || 'http://localhost:3000/api';
+    fetch(`${base}/tracks/${encodeURIComponent(track.id)}/stream?source=soundcloud`, { signal: controller.signal })
+      .then(response => {
+        if (!response.ok) throw new Error('Stream unavailable');
+        return response.json();
+      })
+      .then(({ streamUrl }) => {
+        if (controller.signal.aborted) return;
+        if (!streamUrl) throw new Error('Missing stream');
+        audio.src = streamUrl;
+        audio.load();
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        dispatch({ type: 'PAUSE' });
         dispatch({ type: 'SET_ERROR', payload: 'Failed to load track' });
-      }
+      });
+    return () => {
+      controller.abort();
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
     };
-
-    loadTrack();
   }, [state.currentTrack]);
 
   const playTrack = async (track: Track, queue?: Track[]) => {
-    dispatch({ type: 'SET_CURRENT_TRACK', payload: track });
-
     if (queue) {
       dispatch({ type: 'SET_QUEUE', payload: queue });
       const trackIndex = queue.findIndex(t => t.id === track.id);
       dispatch({ type: 'SET_CURRENT_INDEX', payload: trackIndex });
+    } else {
+      dispatch({ type: 'SET_CURRENT_TRACK', payload: track });
     }
 
     // Start playing
@@ -926,11 +639,6 @@ export const PlayerProvider: React.FC<PlayerProviderProps> = ({ children }) => {
   // Cleanup effect for timeouts and references
   useEffect(() => {
     return () => {
-      // Clear seeking timeout on unmount
-      if (seekTimeoutRef.current) {
-        clearTimeout(seekTimeoutRef.current);
-      }
-      
       // Release wake lock on unmount
       if (wakeLockRef.current) {
         wakeLockRef.current.release();
@@ -946,7 +654,26 @@ export const PlayerProvider: React.FC<PlayerProviderProps> = ({ children }) => {
     return `${minutes}:${remainingSeconds.toString().padStart(2, '0')}`;
   };
 
+  const [favorites, setFavorites] = React.useState<Track[]>(() => {
+    try {
+      const items = JSON.parse(localStorage.getItem("tunecraft.favorites") || "[]");
+      return Array.isArray(items) ? items.filter(t => typeof t?.id === "string" && typeof t.title === "string") : [];
+    } catch { return []; }
+  });
+
+  const toggleFavorite = (track: Track) => {
+    const updated = favorites.some(t => t.id === track.id)
+      ? favorites.filter(t => t.id !== track.id)
+      : [track, ...favorites];
+    setFavorites(updated);
+    try {
+      localStorage.setItem("tunecraft.favorites", JSON.stringify(updated));
+    } catch { /* Favorites still work in memory if storage is disabled. */ }
+  };
+
   const contextValue: PlayerContextType = {
+    favorites,
+    toggleFavorite,
     state,
     dispatch,
     audioRef,

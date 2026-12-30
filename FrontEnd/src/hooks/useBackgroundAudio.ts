@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 
 interface BackgroundAudioOptions {
   isPlaying: boolean;
-  currentTrack: any;
+  currentTrack: import("@/services/api").Track | null;
   onPlay: () => void;
   onPause: () => void;
   onNext: () => void;
@@ -20,14 +20,14 @@ export const useBackgroundAudio = ({
   const swRegistrationRef = useRef<ServiceWorkerRegistration | null>(null);
   const isRegisteredRef = useRef<boolean>(false);
   const audioContextRef = useRef<AudioContext | null>(null);
-  const wakeLockRef = useRef<any>(null);
+  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
 
   // Create and maintain audio context to prevent suspension
   useEffect(() => {
     if (isPlaying && !audioContextRef.current) {
       try {
         // Create AudioContext to prevent audio suspension
-        audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
+        audioContextRef.current = new (window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext)();
         
         if (audioContextRef.current.state === 'suspended') {
           audioContextRef.current.resume();
@@ -61,14 +61,14 @@ export const useBackgroundAudio = ({
       if ('wakeLock' in navigator && isPlaying) {
         try {
           // Request a screen wake lock for keeping audio alive
-          wakeLockRef.current = await (navigator as any).wakeLock.request('screen');
+          wakeLockRef.current = await navigator.wakeLock.request('screen');
           console.log('Wake Lock acquired for background audio');
           
           wakeLockRef.current.addEventListener('release', () => {
             console.log('Wake Lock released');
           });
-        } catch (err: any) {
-          console.log('Wake Lock request failed:', err.message);
+        } catch (err) {
+          console.log('Wake Lock request failed:', err instanceof Error ? err.message : err);
           // Fallback: Use a hidden video element to keep audio alive on mobile
           if (/android|iphone|ipad|ipod/i.test(navigator.userAgent)) {
             createDummyVideo();
