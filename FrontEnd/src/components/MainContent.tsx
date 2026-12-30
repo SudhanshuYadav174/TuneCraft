@@ -118,7 +118,7 @@ export default function MainContent({
   };
 
   return (
-    <div className={`flex-1 min-w-0 lg:ml-64 lg:mr-80 p-4 lg:p-6 pt-20 lg:pt-6 min-h-screen bg-music-bg ${state.currentTrack ? "pb-[60dvh] lg:pb-6" : ""}`}>
+    <div className={`flex-1 min-w-0 lg:ml-64 lg:mr-80 p-4 lg:p-6 pt-20 lg:pt-6 min-h-screen bg-music-bg ${state.currentTrack ? "pb-52 lg:pb-6" : ""}`}>
         {/* Header - Desktop Only */}
         <motion.header
           initial={{ opacity: 0, y: -20 }}

@@ -125,8 +125,8 @@ export function YouTubePlayer({ id }: { id: string }) {
   }, [id, attempt, dispatch]);
 
   return <>
-    <div ref={container} className="h-[200px] w-full overflow-hidden rounded-xl bg-black" />
-    {(state.error || stalled) && <div role="alert" className="mt-2 text-sm text-center">
+    <div ref={container} hidden aria-hidden="true" />
+    {(state.error || stalled) && <div role="alert" className="mb-2 text-sm text-center">
       {state.error || "Still buffering."}{" "}
       <button className="underline" onClick={() => {
         dispatch({ type: "SET_ERROR", payload: null });
